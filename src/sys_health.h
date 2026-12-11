@@ -169,7 +169,10 @@ static inline void sysHealthPsramSteer(size_t thresholdBytes) {
 }
 
 static inline uint8_t _syshFragPct(uint32_t freeHeap, uint32_t largest) {
-    if (freeHeap == 0) return 0;
+    // The two figures come from two calls: if a task frees memory in between,
+    // largest can exceed freeHeap. Without this test the subtraction wraps and
+    // reads 100 %, which the worst-since-boot ratchet then keeps.
+    if (freeHeap == 0 || largest >= freeHeap) return 0;
     uint32_t pct = 100UL - (uint32_t)((uint64_t)largest * 100ULL / freeHeap);
     return (uint8_t)(pct > 100 ? 100 : pct);
 }
