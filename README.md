@@ -90,3 +90,10 @@ void healthTick() {                 // call every 30-60 s from any task
 - `sysHealthBootInfo()` consumes the prior-reboot reason, so call it once at boot
   and keep the result if more than one reporter needs it.
 - Requires ESP-IDF headers that ship with Arduino-ESP32; no other dependencies.
+
+## Tests
+
+`test/host/run.ps1` builds and runs a PC test (needs g++, no board): the heap
+figures of a sample must belong to one moment, even when another task takes or
+frees memory between two heap calls. `run.ps1 -Ref v1.0.0` runs it on the header
+as it was at a tag; v1.0.0 and v1.0.1 fail, v1.0.2 passes.
