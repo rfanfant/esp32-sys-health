@@ -169,18 +169,21 @@ static inline void sysHealthPsramSteer(size_t thresholdBytes) {
 }
 
 static inline uint8_t _syshFragPct(uint32_t freeHeap, uint32_t largest) {
-    // The two figures come from two calls: if a task frees memory in between,
-    // largest can exceed freeHeap. Without this test the subtraction wraps and
-    // reads 100 %, which the worst-since-boot ratchet then keeps.
+    // largest above freeHeap would wrap the subtraction and read 100 %.
     if (freeHeap == 0 || largest >= freeHeap) return 0;
     uint32_t pct = 100UL - (uint32_t)((uint64_t)largest * 100ULL / freeHeap);
     return (uint8_t)(pct > 100 ? 100 : pct);
 }
 
 static inline void sysHealthSample(SysHealthSample& s) {
-    s.freeHeap     = heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+    // Free heap and largest block come from ONE call, so they belong to the same
+    // moment. As two calls, memory taken or freed by another task in between made
+    // the fragmentation wrong, and the worst-since-boot ratchet kept it.
+    multi_heap_info_t hi;
+    heap_caps_get_info(&hi, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+    s.freeHeap     = hi.total_free_bytes;
     s.minFreeHeap  = heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
-    s.largestBlock = heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+    s.largestBlock = hi.largest_free_block;
     s.fragNow      = _syshFragPct(s.freeHeap, s.largestBlock);
     if (s.fragNow > _syshFragWorst) _syshFragWorst = s.fragNow;
     s.fragWorst    = _syshFragWorst;
