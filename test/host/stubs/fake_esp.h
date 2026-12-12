@@ -29,6 +29,14 @@ size_t heap_caps_get_minimum_free_size(uint32_t caps);
 size_t heap_caps_get_largest_free_block(uint32_t caps);
 void   heap_caps_get_info(multi_heap_info_t* info, uint32_t caps);
 
+// A critical section, as far as a PC test needs it: how deep we are in one.
+// While it is above zero no other task can run.
+typedef int portMUX_TYPE;
+#define portMUX_INITIALIZER_UNLOCKED 0
+extern int g_fakeCritDepth;
+#define portENTER_CRITICAL(m) do { (void)(m); g_fakeCritDepth++; } while (0)
+#define portEXIT_CRITICAL(m)  do { (void)(m); g_fakeCritDepth--; } while (0)
+
 static inline esp_reset_reason_t esp_reset_reason() { return ESP_RST_POWERON; }
 static inline int64_t  esp_timer_get_time() { return 0; }
 static inline uint32_t millis() { return 0; }

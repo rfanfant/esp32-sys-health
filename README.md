@@ -97,3 +97,9 @@ void healthTick() {                 // call every 30-60 s from any task
 figures of a sample must belong to one moment, even when another task takes or
 frees memory between two heap calls. `run.ps1 -Ref v1.0.0` runs it on the header
 as it was at a tag; v1.0.0 and v1.0.1 fail, v1.0.2 passes.
+
+Since v1.0.3 it also checks that the worst-since-boot fragmentation never goes
+down when two tasks sample at once: the compare and the store are one step,
+under a lock. Headers before v1.0.3 have no mark for the test to use, so that
+part only fails when the two critical-section lines are taken out of
+`_syshRaiseWorst()`.

@@ -9,7 +9,19 @@
 //
 // What it cannot show: that one heap_caps_get_info() call is itself undisturbed
 // on the chip. ESP-IDF holds each heap's lock while it fills in that heap.
+//
+// v1.0.3, second part: the worst-since-boot figure never goes down. Two tasks
+// sample; one is switched out between "my figure is higher than the worst" and
+// storing it, and the other stores a higher figure in that gap. Up to v1.0.2
+// the first task then wrote its lower figure over it. The header marks that
+// gap with SYSH_TEST_SWITCH(); here it lets the other task run, unless a
+// critical section is open, as on the chip. Headers before v1.0.3 have no such
+// mark, so this part cannot fail on them; to see it fail, take the two
+// critical-section lines out of _syshRaiseWorst().
+static void otherTaskWantsToRun();
+#define SYSH_TEST_SWITCH() otherTaskWantsToRun()
 #include <sys_health.h>
+int g_fakeCritDepth = 0;
 
 // ---- The fake heap ---------------------------------------------------------
 // A state is what the heap really looks like at one moment. Every heap call
@@ -61,6 +73,41 @@ static void checkSample(const char* name) {
                (unsigned long)s.freeHeap, (unsigned long)s.largestBlock, s.fragNow, s.fragWorst);
 }
 
+// ---- The other task, for the worst-since-boot part --------------------------
+static bool    g_otherArmed = false;
+static uint8_t g_otherFrag  = 0;
+static void otherTaskRuns() {
+    g_otherArmed = false;
+    if (g_otherFrag > _syshFragWorst) _syshFragWorst = g_otherFrag;   // its whole sample, in one go
+}
+static void otherTaskWantsToRun() {
+    if (!g_otherArmed || g_fakeCritDepth > 0) return;   // a critical section keeps it out
+    otherTaskRuns();
+}
+
+// This task samples a heap whose fragmentation is 'mine'; the other task has
+// one of 'other' ready. Whatever the order, the worst afterwards is the
+// highest of the three.
+static void checkWorst(uint8_t before, uint8_t mine, uint8_t other) {
+    g_now = 0;
+    for (int i = 0; i < MAX_STATES; i++) g_states[i] = HeapState{ 100000, (uint32_t)(100 - mine) * 1000 };
+    _syshFragWorst = before;
+    g_otherArmed = true;
+    g_otherFrag  = other;
+    SysHealthSample s;
+    sysHealthSample(s);
+    if (g_otherArmed) otherTaskRuns();      // it was kept out: it runs when the lock is released
+    uint8_t want = before;
+    if (mine  > want) want = mine;
+    if (other > want) want = other;
+    g_checks++;
+    if (_syshFragWorst != want || s.fragNow != mine || s.fragWorst < mine || g_fakeCritDepth != 0) {
+        if (++g_fail <= SHOW)
+            printf("FAIL worst: before %u%%, this task %u%%, other task %u%%: worst is %u%%, should be %u%% (depth %d)\n",
+                   before, mine, other, _syshFragWorst, want, g_fakeCritDepth);
+    }
+}
+
 static void fill(int from, HeapState s) { for (int i = from; i < MAX_STATES; i++) g_states[i] = s; }
 
 static uint32_t rnd() { static uint32_t x = 20261211; x ^= x << 13; x ^= x >> 17; x ^= x << 5; return x; }
@@ -93,6 +140,14 @@ int main() {
 
     // A heap that really is in pieces must still say so.
     fill(0, HeapState{ 100000, 500 }); checkSample("truly shattered");
+
+    // The worst-since-boot figure never goes down (v1.0.3).
+    checkWorst(13, 40, 41);                 // the case of the bug: 41 stored in the gap, then 40 over it
+    checkWorst(13, 40, 12);
+    checkWorst(41, 40, 39);
+    checkWorst(0, 0, 0);
+    checkWorst(0, 100, 100);
+    for (int n = 0; n < 5000; n++) checkWorst(rnd() % 101, rnd() % 101, rnd() % 101);
 
     printf("%d checks, %d failed\n", g_checks, g_fail);
     return g_fail ? 1 : 0;

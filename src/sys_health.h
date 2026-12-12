@@ -175,6 +175,28 @@ static inline uint8_t _syshFragPct(uint32_t freeHeap, uint32_t largest) {
     return (uint8_t)(pct > 100 ? 100 : pct);
 }
 
+// Raises the worst-since-boot fragmentation to 'now' when that is higher, and
+// returns the worst. The compare and the store are ONE step, under a lock:
+// sysHealthSample() is called from several tasks, and as two steps a task that
+// was switched out between them stored its own, lower figure over a higher one
+// another task had stored meanwhile. The worst then went DOWN, and the higher
+// reading was never reported. (Found by reading, 2026-12-12; the PC test makes
+// the switch happen.)
+static portMUX_TYPE _syshFragMux = portMUX_INITIALIZER_UNLOCKED;
+#ifndef SYSH_TEST_SWITCH
+#define SYSH_TEST_SWITCH()    // PC test only: "another task wants to run here"
+#endif
+static inline uint8_t _syshRaiseWorst(uint8_t now) {
+    portENTER_CRITICAL(&_syshFragMux);
+    if (now > _syshFragWorst) {
+        SYSH_TEST_SWITCH();
+        _syshFragWorst = now;
+    }
+    uint8_t worst = _syshFragWorst;
+    portEXIT_CRITICAL(&_syshFragMux);
+    return worst;
+}
+
 static inline void sysHealthSample(SysHealthSample& s) {
     // Free heap and largest block come from ONE call, so they belong to the same
     // moment. As two calls, memory taken or freed by another task in between made
@@ -185,8 +207,7 @@ static inline void sysHealthSample(SysHealthSample& s) {
     s.minFreeHeap  = heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
     s.largestBlock = hi.largest_free_block;
     s.fragNow      = _syshFragPct(s.freeHeap, s.largestBlock);
-    if (s.fragNow > _syshFragWorst) _syshFragWorst = s.fragNow;
-    s.fragWorst    = _syshFragWorst;
+    s.fragWorst    = _syshRaiseWorst(s.fragNow);
 #if defined(BOARD_HAS_PSRAM) || defined(CONFIG_SPIRAM)
     s.psramFree    = psramFound() ? heap_caps_get_free_size(MALLOC_CAP_SPIRAM) : 0;
 #else
